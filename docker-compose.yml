@@ -1,0 +1,61 @@
+services:
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: docdb
+      POSTGRES_USER: docuser
+      POSTGRES_PASSWORD: docpass
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docuser -d docdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Processing worker ─────────────────────────────────────────────────────
+  processor:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://docuser:docpass@db:5432/docdb
+      INPUT_DIR: /app/input
+      USE_GPU: "true"
+      OCR_LANGUAGES: '["ru", "en"]'
+      SCAN_INTERVAL_SEC: "60"
+      OCR_DPI: "300"
+      LOG_LEVEL: "INFO"
+    volumes:
+      # Mount the folder containing PDFs to process
+      - ./input:/app/input
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # ── REST API ──────────────────────────────────────────────────────────────
+  api:
+    build: .
+    restart: unless-stopped
+    command: ["uvicorn", "src.api:app", "--host", "0.0.0.0", "--port", "8000"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://docuser:docpass@db:5432/docdb
+    ports:
+      - "8000:8000"
+
+volumes:
+  postgres_data:
